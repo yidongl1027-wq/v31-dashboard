@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>台股量化 v3.1 互動戰情室</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #0B101B; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif; }
+    .card { background: #131B2E; border: 1px solid #24324D; }
+    .subcard { background: #0F172A; border: 1px solid #1E293B; }
+    .up { color: #F43F5E; }   /* 台股紅漲 */
+    .down { color: #10B981; } /* 台股綠跌 */
+  </style>
+</head>
+<body class="antialiased min-h-screen">
+  <!-- Lock Screen (shown only if no secret key in URL hash or localStorage) -->
+  <div id="lockScreen" class="hidden min-h-screen flex items-center justify-center p-5">
+    <div class="card rounded-2xl p-6 w-full max-w-sm space-y-4">
+      <div>
+        <h1 class="text-lg font-bold">🔐 台股量化 v3.1 互動戰情室</h1>
+        <p class="text-xs text-slate-400 mt-1">盤面與持股資料已採 AES-256 加密保護，請從 Telegram 推播按鈕開啟，或輸入您的專屬金鑰解鎖。</p>
+      </div>
+      <input id="keyInput" type="password" placeholder="輸入專屬解鎖金鑰..." class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm focus:outline-none focus:border-sky-400" />
+      <button id="unlockBtn" class="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm transition">解鎖戰情室</button>
+      <div id="lockErr" class="text-xs text-rose-400 hidden"></div>
+    </div>
+  </div>
+
+  <!-- Main App -->
+  <div id="mainApp" class="hidden max-w-3xl mx-auto pb-8">
+    <!-- Top Sticky Header -->
+    <div class="sticky top-0 z-20 bg-[#0B101B]/95 backdrop-blur border-b border-slate-800 px-4 py-3">
+      <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-base font-bold truncate">台股量化 v3.1 戰情室</h1>
+            <span id="regimeBadge" class="text-xs px-2 py-0.5 rounded-full font-semibold border">載入中</span>
+          </div>
+          <div id="headerSub" class="text-xs text-slate-400 mt-0.5">同步資料中...</div>
+        </div>
+        <button id="refreshBtn" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0">重新整理</button>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <div class="flex gap-1 mt-3 text-xs overflow-x-auto whitespace-nowrap">
+        <button data-tab="overview" class="tab-btn px-3 py-2 rounded-lg font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40">📊 盤面與早報</button>
+        <button data-tab="radar" class="tab-btn px-3 py-2 rounded-lg font-medium text-slate-400 hover:text-slate-200">🎯 買訊・K線・新聞</button>
+        <button data-tab="holdings" class="tab-btn px-3 py-2 rounded-lg font-medium text-slate-400 hover:text-slate-200">💼 持股防守監控</button>
+      </div>
+    </div>
+
+    <!-- TAB 1: Market Overview + US Morning Brief + Sector Breadth -->
+    <div id="tab-overview" class="p-4 space-y-4">
+      <!-- US Morning Brief Summary Card -->
+      <div id="usBriefCard" class="card rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-sm font-bold">🌅 美股夜盤早報摘要</div>
+          <div id="usDateTag" class="text-xs text-slate-400 font-mono">等待 07:17 更新</div>
+        </div>
+        <div id="usQuotesGrid" class="grid grid-cols-2 sm:grid-cols-5 gap-2"></div>
+        <div id="usGuidanceBox" class="subcard rounded-xl p-3 space-y-1">
+          <div id="usBadge" class="text-xs font-bold text-amber-300">尚未載入美股早報</div>
+          <div id="usGuidanceText" class="text-xs text-slate-300 leading-relaxed">每日台北時間 07:17 自動更新費半、台積電 ADR、輝達與 09:00 開盤燈號。</div>
+        </div>
+      </div>
+
+      <!-- TW Market KPIs -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        <div class="card rounded-2xl p-3.5">
+          <div class="text-xs text-slate-400">加權指數 TAIEX</div>
+          <div id="kpiTaiex" class="text-xl font-bold font-mono mt-0.5">--</div>
+          <div id="kpiTaiexChg" class="text-xs font-mono mt-0.5">--</div>
+        </div>
+        <div class="card rounded-2xl p-3.5">
+          <div class="text-xs text-slate-400">季線 MA60 / 乖離</div>
+          <div id="kpiMa60" class="text-xl font-bold font-mono mt-0.5">--</div>
+          <div id="kpiMa60Dist" class="text-xs font-mono text-slate-400 mt-0.5">--</div>
+        </div>
+        <div class="card rounded-2xl p-3.5 col-span-2 sm:col-span-1">
+          <div class="text-xs text-slate-400">今日 v3.1 掃描結果</div>
+          <div id="kpiSignals" class="text-xl font-bold mt-0.5">--</div>
+          <div id="kpiHoldingsCnt" class="text-xs text-slate-400 mt-0.5">--</div>
+        </div>
+      </div>
+
+      <!-- Interactive TAIEX Trend -->
+      <div class="card rounded-2xl p-4 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-sm font-bold">📈 加權指數 vs. 季線 MA60（近 60 日）</div>
+          <div id="taiexReadout" class="text-xs font-mono text-slate-300">滑動圖表查看每日點位</div>
+        </div>
+        <canvas id="taiexCanvas" class="w-full block touch-none" style="height: 185px;"></canvas>
+      </div>
+
+      <!-- Sector Breadth Heatmap -->
+      <div class="card rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between text-xs">
+          <span class="text-sm font-bold">🔥 類股廣度雷達（站上月線比例）</span>
+          <span class="text-amber-400 font-mono">共振門檻 ≥ 50%</span>
+        </div>
+        <div id="sectorList" class="space-y-2.5"></div>
+      </div>
+    </div>
+
+    <!-- TAB 2: Signals + Interactive K-Line + 5-Day News Intel -->
+    <div id="tab-radar" class="p-4 space-y-4 hidden">
+      <div id="triggeredSection" class="space-y-2 hidden">
+        <div class="text-xs font-bold text-rose-400">🚀 今日符合全部進場條件（點選看 K 線與新聞）</div>
+        <div id="triggeredSelector" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+      </div>
+
+      <div class="space-y-2">
+        <div class="text-xs font-bold text-slate-300">👀 接近觸發觀察名單（點選切換下方 K 線與近 5 日新聞）</div>
+        <div id="nearMissSelector" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+      </div>
+
+      <!-- Selected Stock Detail Card -->
+      <div class="card rounded-2xl p-4 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span id="selTitle" class="text-base font-bold">--</span>
+            <span id="selMeta" class="ml-2 text-xs text-slate-400">--</span>
+          </div>
+          <div id="selPrice" class="text-base font-bold font-mono">--</div>
+        </div>
+
+        <!-- Key Numbers Strip -->
+        <div id="selMetrics" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs"></div>
+
+        <!-- Chart Overlay Toggles -->
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+          <label class="flex items-center gap-1.5 cursor-pointer"><input id="chkMa20" type="checkbox" checked class="accent-amber-400" /> MA20 月線</label>
+          <label class="flex items-center gap-1.5 cursor-pointer"><input id="chkMa60" type="checkbox" checked class="accent-sky-400" /> MA60 季線</label>
+          <label class="flex items-center gap-1.5 cursor-pointer"><input id="chkLines" type="checkbox" checked class="accent-rose-400" /> +3%上限 / 建議停損</label>
+        </div>
+
+        <div id="klineReadout" class="subcard rounded-lg px-3 py-1.5 text-xs font-mono text-slate-300">滑動 K 線查看開高低收</div>
+        <canvas id="klineCanvas" class="w-full block cursor-crosshair touch-none" style="height: 245px;"></canvas>
+
+        <!-- 6-Factor Checklist -->
+        <div>
+          <div class="text-xs font-bold text-slate-300 mb-2">v3.1 六大進場濾網檢核</div>
+          <div id="checkGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs"></div>
+        </div>
+
+        <!-- 5-Day News Summary Box -->
+        <div class="subcard rounded-xl p-3.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-bold text-slate-200">📰 近 5 日新聞情報摘要</div>
+            <div id="newsBadge" class="text-xs font-mono text-slate-400">--</div>
+          </div>
+          <div id="newsWarnings" class="hidden text-xs px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300"></div>
+          <div id="newsList" class="space-y-1.5 text-xs"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: Holdings Monitor & Stress Test -->
+    <div id="tab-holdings" class="p-4 space-y-4 hidden">
+      <div id="holdingsEmpty" class="card rounded-2xl p-6 text-center space-y-2 hidden">
+        <div class="text-2xl">💼</div>
+        <div class="text-sm font-bold">目前尚未登記實盤持股</div>
+        <p class="text-xs text-slate-400 leading-relaxed max-w-md mx-auto">
+          當你照 `v3.1` 訊號實際買進第一檔股票後，在 GitHub 打開 <code class="text-sky-300">config/holdings.yaml</code> 填上股號、買進日與成本價，每天 17:30 就會自動出現在這裡監控硬停損、移動停利與連 2 日破月線！
+        </p>
+      </div>
+
+      <div id="holdingsActiveWrap" class="space-y-4 hidden">
+        <div class="card rounded-2xl p-3.5 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold">明日漲跌壓力模擬（預演停損／停利觸發）</span>
+            <span id="simDeltaLabel" class="font-mono font-bold text-sky-400">0.0%（維持最新收盤）</span>
+          </div>
+          <input id="simSlider" type="range" min="-12" max="12" step="0.5" value="0" class="w-full accent-sky-400" />
+        </div>
+        <div id="holdingsList" class="space-y-3"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Initialize Telegram WebApp SDK if available
+    if (window.Telegram && window.Telegram.WebApp) {
+      window.Telegram.WebApp.ready();
+      window.Telegram.WebApp.expand();
+    }
+
+    // Standard WebCrypto AES-256-CBC + HMAC-SHA256 decryptor (matches src/notifier/crypto.py)
+    function b64ToBytes(b64) {
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    async function decryptEnvelope(env, secret) {
+      const enc = new TextEncoder();
+      const encKeyRaw = await crypto.subtle.digest("SHA-256", enc.encode("v31-enc:" + secret));
+      const macKeyRaw = await crypto.subtle.digest("SHA-256", enc.encode("v31-mac:" + secret));
+
+      const iv = b64ToBytes(env.iv);
+      const ct = b64ToBytes(env.ct);
+      const mac = b64ToBytes(env.mac);
+
+      const macKey = await crypto.subtle.importKey("raw", macKeyRaw, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+      const macInput = new Uint8Array(iv.length + ct.length);
+      macInput.set(iv, 0);
+      macInput.set(ct, iv.length);
+      const valid = await crypto.subtle.verify("HMAC", macKey, mac, macInput);
+      if (!valid) throw new Error("金鑰不正確或密文驗證失敗");
+
+      const aesKey = await crypto.subtle.importKey("raw", encKeyRaw, { name: "AES-CBC" }, false, ["decrypt"]);
+      const plainBuf = await crypto.subtle.decrypt({ name: "AES-CBC", iv }, aesKey, ct);
+      return JSON.parse(new TextDecoder().decode(plainBuf));
+    }
+
+    async function fetchEncryptedJson(path, secret) {
+      const resp = await fetch(`${path}?t=${Date.now()}`, { cache: "no-store" });
+      if (!resp.ok) return null;
+      const obj = await resp.json();
+      if (obj && obj.alg === "AES-256-CBC+HMAC-SHA256") {
+        return await decryptEnvelope(obj, secret);
+      }
+      return obj; // local plain fallback if unencrypted
+    }
+
+    let SCAN_DATA = null;
+    let US_DATA = null;
+    let ALL_STOCKS = [];
+    let selectedSid = null;
+    let taiexHover = -1;
+    let kHover = -1;
+
+    function resolveSecretKey() {
+      const hash = window.location.hash || "";
+      const m = hash.match(/k=([^&]+)/);
+      if (m && m[1]) {
+        const k = decodeURIComponent(m[1]);
+        try { localStorage.setItem("v31_dash_key", k); } catch (_) {}
+        return k;
+      }
+      try { return localStorage.getItem("v31_dash_key") || ""; } catch (_) { return ""; }
+    }
+
+    async function boot(secret) {
+      const lockScreen = document.getElementById("lockScreen");
+      const mainApp = document.getElementById("mainApp");
+      const lockErr = document.getElementById("lockErr");
+
+      if (!secret) {
+        lockScreen.classList.remove("hidden");
+        mainApp.classList.add("hidden");
+        return;
+      }
+      try {
+        const [scan, us] = await Promise.all([
+          fetchEncryptedJson("./scan_data.enc.json", secret),
+          fetchEncryptedJson("./us_brief.enc.json", secret).catch(() => null),
+        ]);
+        if (!scan) throw new Error("找不到盤後資料檔 scan_data.enc.json");
+        SCAN_DATA = scan;
+        US_DATA = us;
+        lockScreen.classList.add("hidden");
+        mainApp.classList.remove("hidden");
+        lockErr.classList.add("hidden");
+        renderAll();
+      } catch (err) {
+        lockScreen.classList.remove("hidden");
+        mainApp.classList.add("hidden");
+        lockErr.textContent = "解鎖失敗：" + err.message;
+        lockErr.classList.remove("hidden");
+      }
+    }
+
+    document.getElementById("unlockBtn").onclick = () => {
+      const val = document.getElementById("keyInput").value.trim();
+      if (val) {
+        try { localStorage.setItem("v31_dash_key", val); } catch (_) {}
+        boot(val);
+      }
+    };
+    document.getElementById("refreshBtn").onclick = () => boot(resolveSecretKey());
+
+    // Tabs
+    let activeTab = "overview";
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.onclick = () => {
+        activeTab = btn.dataset.tab;
+        document.querySelectorAll(".tab-btn").forEach(b => {
+          const on = b.dataset.tab === activeTab;
+          b.className = on
+            ? "tab-btn px-3 py-2 rounded-lg font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40"
+            : "tab-btn px-3 py-2 rounded-lg font-medium text-slate-400 hover:text-slate-200";
+        });
+        ["overview", "radar", "holdings"].forEach(id => {
+          document.getElementById("tab-" + id).classList.toggle("hidden", id !== activeTab);
+        });
+        setTimeout(() => { drawTaiex(); drawKline(); }, 30);
+      };
+    });
+
+    function renderAll() {
+      renderHeaderAndKpis();
+      renderUsBrief();
+      renderSectors();
+      renderRadarLists();
+      renderHoldings(0);
+      setTimeout(() => { drawTaiex(); drawKline(); }, 40);
+    }
+
+    function renderHeaderAndKpis() {
+      const m = SCAN_DATA.market || {};
+      const badge = document.getElementById("regimeBadge");
+      if (m.is_bull) {
+        badge.textContent = "🟢 多頭允許開倉";
+        badge.className = "text-xs px-2 py-0.5 rounded-full font-semibold border border-emerald-500/50 bg-emerald-500/15 text-emerald-300";
+      } else {
+        badge.textContent = "🔴 空頭警戒空手";
+        badge.className = "text-xs px-2 py-0.5 rounded-full font-semibold border border-rose-500/50 bg-rose-500/15 text-rose-300";
+      }
+      document.getElementById("headerSub").textContent = `台股日 ${SCAN_DATA.date || "--"}｜掃描前 ${SCAN_DATA.scanned_count || 0} 大流動性標的`;
+
+      document.getElementById("kpiTaiex").textContent = m.close != null ? Number(m.close).toLocaleString() : "--";
+      const chgEl = document.getElementById("kpiTaiexChg");
+      const chg = Number(m.chg_pct || 0);
+      chgEl.textContent = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`;
+      chgEl.className = `text-xs font-mono mt-0.5 ${chg >= 0 ? "up" : "down"}`;
+
+      document.getElementById("kpiMa60").textContent = m.ma60 != null ? Number(m.ma60).toLocaleString() : "--";
+      const dist = Number(m.dist_ma60_pct || 0);
+      document.getElementById("kpiMa60Dist").textContent = `季線乖離 ${dist >= 0 ? "+" : ""}${dist.toFixed(2)}%`;
+
+      const trigCnt = (SCAN_DATA.triggered || []).length;
+      const sigEl = document.getElementById("kpiSignals");
+      sigEl.textContent = `${trigCnt} 檔買訊`;
+      sigEl.className = `text-xl font-bold mt-0.5 ${trigCnt > 0 ? "up" : "text-slate-300"}`;
+
+      const hList = (SCAN_DATA.holdings || []).filter(h => h.status === "EXIT" || h.status === "HOLD");
+      const exitCnt = hList.filter(h => h.should_exit).length;
+      document.getElementById("kpiHoldingsCnt").textContent = exitCnt > 0 ? `🚨 ${exitCnt} 檔觸發出場警示` : `監控持股 ${hList.length} 檔`;
+    }
+
+    function renderUsBrief() {
+      if (!US_DATA || !US_DATA.quotes) return;
+      document.getElementById("usDateTag").textContent = `美股收盤 ${US_DATA.us_date || "--"}`;
+      document.getElementById("usBadge").textContent = US_DATA.badge || "";
+      document.getElementById("usGuidanceText").textContent = US_DATA.guidance || "";
+      const grid = document.getElementById("usQuotesGrid");
+      grid.innerHTML = "";
+      US_DATA.quotes.forEach(q => {
+        const chg = q.change_pct;
+        const isVix = q.symbol === "^VIX";
+        const cls = chg == null ? "text-slate-400" : (isVix ? (chg > 0 ? "up" : "down") : (chg >= 0 ? "up" : "down"));
+        const box = document.createElement("div");
+        box.className = "subcard rounded-xl p-2.5";
+        box.innerHTML = `
+          <div class="text-[11px] text-slate-400 truncate">${q.label}</div>
+          <div class="text-sm font-bold font-mono mt-0.5">${q.close != null ? Number(q.close).toLocaleString(undefined, {maximumFractionDigits: 1}) : "--"}</div>
+          <div class="text-xs font-mono ${cls}">${chg != null ? (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%" : "--"}</div>`;
+        grid.appendChild(box);
+      });
+    }
+
+    function renderSectors() {
+      const wrap = document.getElementById("sectorList");
+      wrap.innerHTML = "";
+      (SCAN_DATA.sectors || []).forEach(s => {
+        const pass = s.pct >= 50;
+        const row = document.createElement("div");
+        row.className = "space-y-1";
+        row.innerHTML = `
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-medium text-slate-200">${s.sector} <span class="text-slate-500">(${s.above}/${s.total})</span></span>
+            <span class="font-mono font-semibold ${pass ? "text-rose-400" : "text-slate-400"}">${s.pct.toFixed(0)}% ${pass ? "✓" : ""}</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden relative">
+            <div class="h-full rounded-full" style="width:${Math.max(s.pct, 2)}%; background:${pass ? "#F43F5E" : "#475569"};"></div>
+            <div class="absolute top-0 bottom-0 w-px bg-amber-400" style="left:50%;"></div>
+          </div>`;
+        wrap.appendChild(row);
+      });
+    }
+
+    function renderRadarLists() {
+      const trig = SCAN_DATA.triggered || [];
+      const nm = SCAN_DATA.near_miss || [];
+      ALL_STOCKS = [...trig, ...nm];
+      if (!selectedSid && ALL_STOCKS.length > 0) selectedSid = ALL_STOCKS[0].stock_id;
+
+      const trigSec = document.getElementById("triggeredSection");
+      trigSec.classList.toggle("hidden", trig.length === 0);
+
+      const renderButtons = (list, containerId, isTrig) => {
+        const el = document.getElementById(containerId);
+        el.innerHTML = "";
+        list.forEach(s => {
+          const act = s.stock_id === selectedSid;
+          const up = (s.chg_pct || 0) >= 0;
+          const btn = document.createElement("button");
+          btn.className = act
+            ? "p-2.5 rounded-xl border-2 border-sky-400 bg-slate-900 text-left transition"
+            : "p-2.5 rounded-xl border border-slate-800 bg-slate-900/60 hover:border-slate-600 text-left transition";
+          btn.innerHTML = `
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold truncate">${s.stock_id} ${s.name || ""}</span>
+              <span class="font-mono ${isTrig ? "text-rose-400 font-bold" : "text-sky-400"}">${isTrig ? "🚀" : (s.score || "")}</span>
+            </div>
+            <div class="flex items-center justify-between text-xs font-mono mt-1">
+              <span>${s.close}</span>
+              <span class="${up ? "up" : "down"}">${up ? "+" : ""}${Number(s.chg_pct || 0).toFixed(2)}%</span>
+            </div>`;
+          btn.onclick = () => { selectedSid = s.stock_id; kHover = -1; renderRadarLists(); renderSelectedStock(); };
+          el.appendChild(btn);
+        });
+      };
+
+      renderButtons(trig, "triggeredSelector", true);
+      renderButtons(nm, "nearMissSelector", false);
+      renderSelectedStock();
+    }
+
+    function renderSelectedStock() {
+      const s = ALL_STOCKS.find(x => x.stock_id === selectedSid);
+      if (!s) return;
+      document.getElementById("selTitle").textContent = `${s.stock_id} ${s.name || ""}`;
+      document.getElementById("selMeta").textContent = `${s.sector || "未分類"}｜類股廣度 ${s.sector_breadth_pct != null ? s.sector_breadth_pct + "%" : "N/A"}`;
+      const pEl = document.getElementById("selPrice");
+      const up = (s.chg_pct || 0) >= 0;
+      pEl.textContent = `${s.close} (${up ? "+" : ""}${Number(s.chg_pct || 0).toFixed(2)}%)`;
+      pEl.className = `text-base font-bold font-mono ${up ? "up" : "down"}`;
+
+      const revTxt = s.revenue_info && s.revenue_info.yoy_pct != null ? `${s.revenue_info.yoy_pct >= 0 ? "+" : ""}${s.revenue_info.yoy_pct}% (${s.revenue_info.period})` : "N/A";
+      const metrics = [
+        ["明日上限(+3%)", s.limit_cap != null ? s.limit_cap : "--", "text-sky-300"],
+        ["建議硬停損", s.stop_loss != null ? `${s.stop_loss} (-${s.risk_pct}%)` : "--", "text-amber-300"],
+        ["5日法人", s.inst_5d_lots != null ? `${s.inst_5d_lots >= 0 ? "+" : ""}${Math.round(s.inst_5d_lots)} 張` : "N/A", (s.inst_5d_lots || 0) >= 0 ? "up" : "down"],
+        ["月營收 YoY", revTxt, "text-slate-200"],
+      ];
+      document.getElementById("selMetrics").innerHTML = metrics.map(([k, v, c]) =>
+        `<div class="subcard rounded-xl p-2.5"><div class="text-[11px] text-slate-400">${k}</div><div class="font-mono font-bold mt-0.5 ${c}">${v}</div></div>`
+      ).join("");
+
+      const cg = document.getElementById("checkGrid");
+      cg.innerHTML = Object.entries(s.checks || {}).map(([k, ok]) =>
+        `<div class="subcard rounded-lg px-2.5 py-1.5 flex items-center justify-between"><span>${k}</span><span class="font-bold ${ok ? "text-emerald-400" : "text-rose-400"}">${ok ? "✓" : "✕"}</span></div>`
+      ).join("");
+
+      // 5-Day News Summary
+      const ni = s.news_intel;
+      const nb = document.getElementById("newsBadge");
+      const nw = document.getElementById("newsWarnings");
+      const nl = document.getElementById("newsList");
+      if (ni && typeof ni === "object") {
+        nb.textContent = `近 5 日共 ${ni.count_5d || 0} 則`;
+        if (ni.has_warning && ni.warning_flags && ni.warning_flags.length) {
+          nw.textContent = "⚠️ " + ni.warning_flags.join("；");
+          nw.classList.remove("hidden");
+        } else {
+          nw.classList.add("hidden");
+        }
+        const items = ni.items && ni.items.length ? ni.items : (ni.headlines || []).map(h => ({ date: "", title: h, link: "" }));
+        if (items.length) {
+          nl.innerHTML = items.map(it => {
+            const dtTag = it.date ? `<span class="text-slate-500 font-mono mr-1.5">[${it.date.slice(5)}]</span>` : "";
+            if (it.link) {
+              return `<a href="${it.link}" target="_blank" rel="noopener" class="block py-1 text-slate-200 hover:text-sky-300 transition leading-snug">${dtTag}${it.title} <span class="text-sky-400 text-[11px]">↗</span></a>`;
+            }
+            return `<div class="py-1 text-slate-300 leading-snug">${dtTag}${it.title}</div>`;
+          }).join("");
+        } else {
+          nl.innerHTML = `<div class="text-slate-500">近 5 日查無焦點新聞，消息面相對平靜。</div>`;
+        }
+      } else {
+        nb.textContent = "尚無新聞資料";
+        nw.classList.add("hidden");
+        nl.innerHTML = `<div class="text-slate-500">盤後掃描時將自動抓取近 5 日 Google 財經新聞摘要。</div>`;
+      }
+      drawKline();
+    }
+
+    function drawTaiex() {
+      const canvas = document.getElementById("taiexCanvas");
+      if (!canvas || !SCAN_DATA || canvas.offsetWidth === 0) return;
+      const ser = (SCAN_DATA.market && SCAN_DATA.market.series) || [];
+      if (ser.length < 2) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.offsetWidth, h = 185;
+      canvas.width = w * dpr; canvas.height = h * dpr;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const vals = ser.flatMap(p => [p.c, p.ma60].filter(v => v != null));
+      const minV = Math.min(...vals) * 0.985, maxV = Math.max(...vals) * 1.015;
+      const padL = 50, padR = 12, padT = 12, padB = 22;
+      const cw = w - padL - padR, ch = h - padT - padB;
+      const xOf = i => padL + (i / (ser.length - 1)) * cw;
+      const yOf = v => padT + (1 - (v - minV) / (maxV - minV)) * ch;
+
+      ctx.strokeStyle = "#1E293B"; ctx.lineWidth = 0.8; ctx.setLineDash([2, 3]);
+      ctx.fillStyle = "#94A3B8"; ctx.font = "11px monospace"; ctx.textAlign = "right";
+      for (let g = 0; g <= 3; g++) {
+        const v = minV + (maxV - minV) * (g / 3);
+        const y = yOf(v);
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        ctx.fillText(Math.round(v).toLocaleString(), padL - 6, y + 4);
+      }
+      ctx.setLineDash([]);
+
+      // MA60
+      ctx.strokeStyle = "#38BDF8"; ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      let started = false;
+      ser.forEach((p, i) => {
+        if (p.ma60 == null) return;
+        if (!started) { ctx.moveTo(xOf(i), yOf(p.ma60)); started = true; } else ctx.lineTo(xOf(i), yOf(p.ma60));
+      });
+      ctx.stroke(); ctx.setLineDash([]);
+
+      // TAIEX line
+      ctx.strokeStyle = "#F1F5F9"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ser.forEach((p, i) => i === 0 ? ctx.moveTo(xOf(i), yOf(p.c)) : ctx.lineTo(xOf(i), yOf(p.c)));
+      ctx.stroke();
+
+      ctx.fillStyle = "#94A3B8"; ctx.textAlign = "center";
+      [0, Math.floor(ser.length / 2), ser.length - 1].forEach(i => ctx.fillText(ser[i].d, xOf(i), h - 5));
+
+      const idx = (taiexHover >= 0 && taiexHover < ser.length) ? taiexHover : ser.length - 1;
+      const p = ser[idx];
+      if (taiexHover >= 0) {
+        const x = xOf(idx);
+        ctx.strokeStyle = "#64748B"; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#F43F5E"; ctx.beginPath(); ctx.arc(x, yOf(p.c), 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+      const dist = p.ma60 ? (((p.c / p.ma60) - 1) * 100).toFixed(2) : "--";
+      document.getElementById("taiexReadout").textContent = `${p.d} 收 ${p.c.toLocaleString()}｜MA60 ${p.ma60 ? p.ma60.toLocaleString() : "--"} (${dist}%)`;
+    }
+
+    function drawKline() {
+      const canvas = document.getElementById("klineCanvas");
+      if (!canvas || !SCAN_DATA || !selectedSid || canvas.offsetWidth === 0) return;
+      const s = ALL_STOCKS.find(x => x.stock_id === selectedSid);
+      const arr = (SCAN_DATA.candles && SCAN_DATA.candles[selectedSid]) || [];
+      if (!s || arr.length < 2) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.offsetWidth, h = 245;
+      canvas.width = w * dpr; canvas.height = h * dpr;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const showMa20 = document.getElementById("chkMa20").checked;
+      const showMa60 = document.getElementById("chkMa60").checked;
+      const showLines = document.getElementById("chkLines").checked;
+
+      let vals = arr.flatMap(c => [c.h, c.l, c.ma20, c.ma60].filter(v => v != null));
+      if (showLines && s.limit_cap) vals.push(s.limit_cap);
+      if (showLines && s.stop_loss) vals.push(s.stop_loss);
+      const minV = Math.min(...vals) * 0.97, maxV = Math.max(...vals) * 1.03;
+      const maxVol = Math.max(...arr.map(c => c.v || 0), 1);
+
+      const padL = 50, padR = 12, padT = 12, volH = 40, gap = 8, padB = 20;
+      const cw = w - padL - padR, ch = h - padT - volH - gap - padB;
+      const step = cw / arr.length;
+      const xOf = i => padL + (i + 0.5) * step;
+      const yOf = v => padT + (1 - (v - minV) / (maxV - minV)) * ch;
+
+      ctx.strokeStyle = "#1E293B"; ctx.lineWidth = 0.8; ctx.setLineDash([2, 3]);
+      ctx.fillStyle = "#94A3B8"; ctx.font = "11px monospace"; ctx.textAlign = "right";
+      for (let g = 0; g <= 3; g++) {
+        const v = minV + (maxV - minV) * (g / 3);
+        const y = yOf(v);
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        ctx.fillText(v >= 1000 ? Math.round(v) : v.toFixed(1), padL - 6, y + 4);
+      }
+      ctx.setLineDash([]);
+
+      if (showLines) {
+        if (s.limit_cap) {
+          const yL = yOf(s.limit_cap);
+          ctx.strokeStyle = "#38BDF8"; ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.moveTo(padL, yL); ctx.lineTo(w - padR, yL); ctx.stroke();
+          ctx.fillStyle = "#38BDF8"; ctx.textAlign = "left";
+          ctx.fillText(`+3%上限 ${s.limit_cap}`, padL + 4, yL - 4);
+        }
+        if (s.stop_loss) {
+          const yS = yOf(s.stop_loss);
+          ctx.strokeStyle = "#F43F5E"; ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.moveTo(padL, yS); ctx.lineTo(w - padR, yS); ctx.stroke();
+          ctx.fillStyle = "#F43F5E"; ctx.textAlign = "left";
+          ctx.fillText(`停損 ${s.stop_loss}`, padL + 4, yS + 12);
+        }
+        ctx.setLineDash([]);
+      }
+
+      const bw = Math.max(3, step * 0.62);
+      const volBase = padT + ch + gap + volH;
+      arr.forEach((c, i) => {
+        const x = xOf(i);
+        const cCol = c.c >= c.o ? "#F43F5E" : "#10B981";
+        ctx.strokeStyle = cCol; ctx.fillStyle = cCol; ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.moveTo(x, yOf(c.h)); ctx.lineTo(x, yOf(c.l)); ctx.stroke();
+        const top = yOf(Math.max(c.o, c.c)), bot = yOf(Math.min(c.o, c.c));
+        ctx.fillRect(x - bw / 2, top, bw, Math.max(bot - top, 1.5));
+        const vh = ((c.v || 0) / maxVol) * volH;
+        ctx.globalAlpha = 0.55; ctx.fillRect(x - bw / 2, volBase - vh, bw, vh); ctx.globalAlpha = 1.0;
+      });
+
+      const drawMa = (key, color) => {
+        ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.beginPath();
+        let st = false;
+        arr.forEach((c, i) => {
+          if (c[key] == null) return;
+          if (!st) { ctx.moveTo(xOf(i), yOf(c[key])); st = true; } else ctx.lineTo(xOf(i), yOf(c[key]));
+        });
+        ctx.stroke();
+      };
+      if (showMa20) drawMa("ma20", "#F59E0B");
+      if (showMa60) drawMa("ma60", "#38BDF8");
+
+      ctx.fillStyle = "#94A3B8"; ctx.textAlign = "center";
+      [0, Math.floor(arr.length / 2), arr.length - 1].forEach(i => ctx.fillText(arr[i].d, xOf(i), h - 4));
+
+      const idx = (kHover >= 0 && kHover < arr.length) ? kHover : arr.length - 1;
+      const cur = arr[idx];
+      if (kHover >= 0) {
+        const cx = xOf(idx);
+        ctx.strokeStyle = "#64748B"; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, volBase); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      document.getElementById("klineReadout").textContent =
+        `${cur.d}｜開 ${cur.o} 高 ${cur.h} 低 ${cur.l} 收 ${cur.c}｜MA20 ${cur.ma20 ?? "--"}｜MA60 ${cur.ma60 ?? "--"}`;
+    }
+
+    function bindCanvasPointer(canvas, getLen, setIdx, redraw) {
+      const handler = clientX => {
+        const rect = canvas.getBoundingClientRect();
+        const len = getLen();
+        if (len < 2) return;
+        const rel = (clientX - rect.left - 50) / Math.max(rect.width - 62, 1);
+        setIdx(Math.max(0, Math.min(len - 1, Math.floor(rel * len))));
+        redraw();
+      };
+      canvas.addEventListener("mousemove", e => handler(e.clientX));
+      canvas.addEventListener("touchmove", e => { if (e.touches[0]) handler(e.touches[0].clientX); }, { passive: true });
+      canvas.addEventListener("mouseleave", () => { setIdx(-1); redraw(); });
+    }
+    bindCanvasPointer(document.getElementById("taiexCanvas"), () => (SCAN_DATA?.market?.series?.length || 0), i => taiexHover = i, drawTaiex);
+    bindCanvasPointer(document.getElementById("klineCanvas"), () => (SCAN_DATA?.candles?.[selectedSid]?.length || 0), i => kHover = i, drawKline);
+    ["chkMa20", "chkMa60", "chkLines"].forEach(id => document.getElementById(id).addEventListener("change", drawKline));
+
+    function renderHoldings(deltaPct) {
+      const list = (SCAN_DATA.holdings || []).filter(h => h.status === "EXIT" || h.status === "HOLD");
+      document.getElementById("holdingsEmpty").classList.toggle("hidden", list.length > 0);
+      document.getElementById("holdingsActiveWrap").classList.toggle("hidden", list.length === 0);
+      if (!list.length) return;
+
+      document.getElementById("simDeltaLabel").textContent =
+        deltaPct === 0 ? "0.0%（維持最新收盤）" : `${deltaPct > 0 ? "+" : ""}${deltaPct.toFixed(1)}% 模擬`;
+
+      const wrap = document.getElementById("holdingsList");
+      wrap.innerHTML = "";
+      list.forEach(h => {
+        const simPx = +(h.close * (1 + deltaPct / 100)).toFixed(2);
+        const simRet = +((simPx / h.entry_price - 1) * 100).toFixed(2);
+        const hitInit = simPx <= h.initial_stop;
+        const hitTrail = h.trailing_atr_stop != null && simPx <= h.trailing_atr_stop;
+        const hitMa20 = h.ma20 != null && simPx < h.ma20 && ((deltaPct === 0 ? h.below_ma20_days : h.below_ma20_days + 1) >= (h.confirm_days || 2));
+        const isExit = (deltaPct === 0 && h.should_exit) || hitInit || hitTrail || hitMa20;
+
+        let badge = "✅ 續抱中（防守線安全）", col = "#10B981";
+        if (hitInit) { badge = "🚨 觸發初始硬停損 → 明日開盤砍倉"; col = "#F43F5E"; }
+        else if (hitTrail) { badge = "🚨 觸發 ATR 移動停利 → 明日開盤鎖利"; col = "#F59E0B"; }
+        else if (hitMa20) { badge = "🚨 連 2 日收盤破 MA20 → 明日開盤出場"; col = "#F43F5E"; }
+
+        const lo = h.initial_stop * 0.95;
+        const hi = Math.max(simPx, h.trailing_atr_stop || simPx, h.ma20 || simPx) * 1.06;
+        const pctPos = Math.max(4, Math.min(96, ((simPx - lo) / Math.max(hi - lo, 0.01)) * 100));
+
+        const card = document.createElement("div");
+        card.className = "card rounded-2xl p-4 space-y-2.5";
+        if (isExit) card.style.borderColor = col;
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <div class="font-bold text-sm">${h.stock_id} ${h.name || ""} <span class="text-xs text-slate-400 font-normal">成本 ${h.entry_price}</span></div>
+            <div class="text-sm font-bold font-mono ${simRet >= 0 ? "up" : "down"}">${simRet >= 0 ? "+" : ""}${simRet}%</div>
+          </div>
+          <div class="text-xs font-semibold" style="color:${col}">${badge}</div>
+          <div class="grid grid-cols-3 gap-1.5 text-xs font-mono">
+            <div class="subcard rounded-lg p-2"><div class="text-slate-400">現價/模擬</div><div class="font-bold">${simPx}</div></div>
+            <div class="subcard rounded-lg p-2"><div class="text-slate-400">移動停利</div><div class="font-bold">${h.trailing_atr_stop ?? "N/A"}</div></div>
+            <div class="subcard rounded-lg p-2"><div class="text-slate-400">初始停損</div><div class="font-bold">${h.initial_stop}</div></div>
+          </div>
+          <div class="h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+            <div class="h-full rounded-full" style="width:${pctPos}%; background:${isExit ? "#F43F5E" : "#10B981"};"></div>
+          </div>`;
+        wrap.appendChild(card);
+      });
+    }
+    document.getElementById("simSlider").addEventListener("input", e => renderHoldings(parseFloat(e.target.value)));
+    window.addEventListener("resize", () => { drawTaiex(); drawKline(); });
+
+    boot(resolveSecretKey());
+  </script>
+</body>
+</html>
